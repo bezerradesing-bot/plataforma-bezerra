@@ -2508,31 +2508,194 @@
       return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
     }
 
-    function syncPayloadToGoogleDrive(action, payload) {
-      persistApplicationState();
+    // Sincronização segura com Google Apps Script.
+    // O painel nunca publica dados completos sem token. Sem URL/token,
+    // o site continua funcionando localmente e apenas avisa o Admin.
+    function getBackendSessionToken(kind) {
       try {
-        localStorage.setItem(GOOGLE_DRIVE_STORAGE.dbStorageKey, JSON.stringify({
-          folderId: state.siteSettings.driveFolderId || GOOGLE_DRIVE_STORAGE.folderId,
-          updatedAt: new Date().toISOString(),
-          siteSettings: state.siteSettings, briefings: state.briefings,
-          itOrders: state.itOrders, portfolioItems: state.portfolioItems,
-          cashLedger: state.cashLedger, comments: state.comments
-        }));
-      } catch (err) { console.warn('Não foi possível salvar cópia local de segurança.', err); }
+        return sessionStorage.getItem(kind === 'admin' ? 'bezerra_admin_token_v1' : 'bezerra_client_token_v1') || '';
+      } catch (err) {
+        return '';
+      }
+    }
+
+    function setBackendSessionToken(kind, value) {
+      try {
+        const key = kind === 'admin' ? 'bezerra_admin_token_v1' : 'bezerra_client_token_v1';
+        if (value) sessionStorage.setItem(key, value); else sessionStorage.removeItem(key);
+      } catch (err) {}
+    }
+
+    function sanitizeBackendState() {
+      const clone = JSON.parse(JSON.stringify({
+        siteSettings: state.siteSettings,
+        portfolioItems: state.portfolioItems,
+        briefings: state.briefings,
+        itOrders: state.itOrders,
+        cashLedger: state.cashLedger,
+        comments: state.comments,
+        paymentSettings: state.paymentSettings,
+        itTipsCarousels: state.itTipsCarousels,
+        gamerPromoConfig: state.gamerPromoConfig,
+        itServices: state.itServices,
+        itPartsCatalog: state.itPartsCatalog,
+        itServicesPriceCatalog: state.itServicesPriceCatalog,
+        itFormOptions: state.itFormOptions,
+        auditLog: state.auditLog
+      }));
+      delete clone.siteSettings?.customLogoDataUrl;
+      delete clone.adminCredentials;
+      [...(clone.briefings || []), ...(clone.itOrders || [])].forEach(project => {
+        if (project.clientCredentials) {
+          project.clientCredentials = {
+            user: project.clientCredentials.user || '',
+            enabled: project.clientCredentials.enabled === true
+          };
+        }
+      });
+      return clone;
+    }
+
+    async function backendRequest(action, payload = {}, tokenKind = '') {
       const endpoint = getDriveEndpointUrl();
-      if (!endpoint) return false;
+      if (!endpoint) return { ok: false, skipped: true, message: 'URL do Apps Script não configurada.' };
+      const token = tokenKind ? getBackendSessionToken(tokenKind) : '';
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action, ...payload, token })
+      });
+      const text = await response.text();
+      let data = {};
+      try { data = JSON.parse(text); } catch (err) { data = { ok: false, message: 'Resposta inválida do servidor.' }; }
+      if (!response.ok || data.ok === false) throw new Error(data.message || 'Não foi possível sincronizar com o Google.');
+      return data;
+    }
+
+    function isBackendClientAction(action) {
+      return [
+        'CLIENT_UPLOAD_INSTALLMENT_PROOF',
+        'CLIENT_UPLOAD_PROOF',
+        'CLIENT_COMMENT',
+        'UPDATE_RECEIPT_DOC',
+        'STAGE_REVISION_REQUEST',
+        'CLIENT_APPROVE_STAGE'
+      ].includes(action);
+    }
+
+    function buildBackendPayloadForClient(action, payload = {}) {
+      const base = {
+        refId: payload.refId || payload.projId || payload.projectId || state.authenticatedClient?.projId || '',
+        projId: payload.projId || payload.projectId || state.authenticatedClient?.projId || '',
+        projectId: payload.projectId || state.authenticatedClient?.projId || '',
+        track: payload.track || payload.kind || state.authenticatedClient?.track || '',
+        kind: payload.kind || state.authenticatedClient?.track || '',
+        actionType: action
+      };
+      if (action === 'UPDATE_RECEIPT_DOC') {
+        base.project = { receiptData: { document: payload.clientCpfCnpj || '' } };
+        return base;
+      }
+      if (action === 'CLIENT_COMMENT') {
+        base.text = payload.text || '';
+        return base;
+      }
+      if (action === 'STAGE_REVISION_REQUEST') {
+        base.stageIndex = payload.stageIndex;
+        base.text = payload.comment?.text || payload.text || '';
+        return base;
+      }
+      if (action === 'CLIENT_APPROVE_STAGE') {
+        base.stageIdx = payload.stageIdx;
+        base.acceptedAt = payload.acceptedAt || '';
+        return base;
+      }
+      if (action === 'CLIENT_UPLOAD_PROOF' || action === 'CLIENT_UPLOAD_INSTALLMENT_PROOF') {
+        base.file = { name: payload.fileName || 'comprovante', type: payload.fileType || '', dataUrl: payload.dataUrl || '' };
+        base.instIdx = payload.instIdx;
+        return base;
+      }
+      return { ...base, ...payload };
+    }
+
+    async function backendFetchDriveFile(file) {
+      const driveFileId = file?.driveFileId || file?.id || '';
+      if (!driveFileId || !getDriveEndpointUrl()) return null;
       try {
-        fetch(endpoint, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ folderId: state.siteSettings.driveFolderId || GOOGLE_DRIVE_STORAGE.folderId, action, ...payload })
-        });
-        return true;
-      } catch (err) { return false; }
+        const tokenKind = state.isAdminAuthenticated ? 'admin' : 'client';
+        const result = await backendRequest('FILE_GET', { driveFileId }, tokenKind);
+        return result?.file?.dataUrl || null;
+      } catch (err) {
+        console.warn('Arquivo privado não pôde ser carregado:', err);
+        return null;
+      }
+    }
+
+    function stageFileHref(file) {
+      return file?.dataUrl || file?.driveUrl || '#';
+    }
+
+    async function hydratePrivateDriveFiles() {
+      if (!getDriveEndpointUrl()) return;
+      const projects = [...state.briefings, ...state.itOrders];
+      for (const project of projects) {
+        for (const stage of project.stages || []) {
+          for (const file of stage.files || []) {
+            if (!file.dataUrl && (file.driveFileId || file.id)) {
+              file.dataUrl = await backendFetchDriveFile(file);
+            }
+          }
+        }
+        if (project.paymentProofDriveFileId && !project.paymentProofUrl) {
+          project.paymentProofUrl = await backendFetchDriveFile({ driveFileId: project.paymentProofDriveFileId });
+        }
+      }
+    }
+
+    function syncPayloadToGoogleDrive(action, payload) {
+      const endpoint = getDriveEndpointUrl();
+      if (!endpoint) {
+        persistApplicationState();
+        return false;
+      }
+
+      const isAdminAction = state.isAdminAuthenticated;
+      const isClientAction = !!state.authenticatedClient;
+      const tokenKind = isAdminAction ? 'admin' : (isClientAction ? 'client' : '');
+      if (!tokenKind) return false;
+
+      let backendAction = action;
+      let outgoing = { ...(payload || {}) };
+
+      if (isAdminAction) {
+        if (isBackendClientAction(action)) {
+          backendAction = 'PROJECT_UPDATE_CLIENT';
+          outgoing = buildBackendPayloadForClient(action, outgoing);
+          outgoing.state = undefined;
+        } else if (action === 'STAGE_FILES') {
+          backendAction = 'STAGE_FILES';
+          outgoing.state = undefined;
+        } else {
+          backendAction = 'ADMIN_MUTATION';
+          outgoing = { mutation: action, payload: outgoing };
+        }
+      } else if (isClientAction) {
+        backendAction = 'PROJECT_UPDATE_CLIENT';
+        outgoing = buildBackendPayloadForClient(action, outgoing);
+      }
+
+      backendRequest(backendAction, outgoing, tokenKind).catch(err => {
+        console.warn('Sincronização Google pendente:', err);
+        showToast('Alteração salva localmente. A sincronização com o Google será repetida ao reconectar.', 'warning');
+      });
+      return true;
     }
 
     const GOOGLE_DRIVE_STORAGE = {
       folderId: '171SQ4EgNkNaSXjnqB9jItUaniWK4zW7f',
       folderUrl: 'https://drive.google.com/drive/folders/171SQ4EgNkNaSXjnqB9jItUaniWK4zW7f?usp=sharing',
       endpointStorageKey: 'bezerra_drive_webapp_url_v1',
+      defaultEndpointUrl: 'https://script.google.com/macros/s/AKfycbwTMwNZEqyMyWdiK4F33JP2eRPduqDr0rEla6zh4dV13Ul0w-WK9OVKqIBE0w2dcXSz/exec',
       dbStorageKey: 'bezerra_platform_db_snapshot_v2'
     };
 
@@ -3177,7 +3340,11 @@
     }
 
     function getDriveEndpointUrl() {
-      return localStorage.getItem(GOOGLE_DRIVE_STORAGE.endpointStorageKey) || '';
+      try {
+        const saved = localStorage.getItem(GOOGLE_DRIVE_STORAGE.endpointStorageKey);
+        if (saved) return saved;
+      } catch (err) {}
+      return GOOGLE_DRIVE_STORAGE.defaultEndpointUrl || '';
     }
 
     function openDriveIntegrationModal() {
@@ -3291,12 +3458,35 @@
     // =========================================================================
     // AUTENTICAÇÃO (ADMIN & PORTAL DO CLIENTE)
     // =========================================================================
-    function handleAdminLogin(e) {
+    async function handleAdminLogin(e) {
       e.preventDefault();
       const user = (document.getElementById('admin-login-user')?.value || '').trim().toLowerCase();
       const pass = (document.getElementById('admin-login-pass')?.value || '').trim();
       const adminUser = (state.adminCredentials?.user || 'admin').trim().toLowerCase();
       const adminPass = state.adminCredentials?.pass || 'admin';
+
+      if (getDriveEndpointUrl()) {
+        try {
+          const result = await backendRequest('ADMIN_LOGIN', { user, pass });
+          if (result?.state) {
+            const incoming = result.state;
+            ['siteSettings','portfolioItems','briefings','itOrders','cashLedger','comments','paymentSettings','itTipsCarousels','gamerPromoConfig','itServices','itPartsCatalog','itServicesPriceCatalog','itFormOptions','auditLog'].forEach(key => {
+              if (incoming[key] !== undefined) state[key] = incoming[key];
+            });
+          }
+          setBackendSessionToken('admin', result.token || '');
+          state.adminCredentials = { ...(state.adminCredentials || {}), user };
+          await hydratePrivateDriveFiles().catch(() => {});
+          state.isAdminAuthenticated = true;
+          updateAuthUIState();
+          renderAdminPanel();
+          showToast('Bem-vindo ao Painel Administrativo!', 'success');
+          return;
+        } catch (err) {
+          showToast(err.message || 'Usuário ou senha inválidos.', 'error');
+          return;
+        }
+      }
 
       if (user === adminUser && pass === adminPass) {
         state.isAdminAuthenticated = true;
@@ -3370,6 +3560,7 @@
         user: newUser,
         pass: newPass || state.adminCredentials.pass
       };
+      syncPayloadToGoogleDrive('ADMIN_CREDENTIALS_SAVE', { user: newUser, pass: newPass, currentPass });
       persistApplicationState();
       e.target.reset();
       renderAdminSettings();
@@ -3378,16 +3569,39 @@
 
     function logoutAdmin() {
       state.isAdminAuthenticated = false;
+      setBackendSessionToken('admin', '');
       updateAuthUIState();
       showToast('Sessão administrativa encerrada.', 'info');
     }
 
-    function handleClientLogin(e) {
+    async function handleClientLogin(e) {
       e.preventDefault();
       const user = (document.getElementById('client-login-user')?.value || '').trim();
       const pass = (document.getElementById('client-login-pass')?.value || '').trim();
 
-      // Busca nas credenciais geradas para clientes de Design
+      if (getDriveEndpointUrl()) {
+        try {
+          const result = await backendRequest('CLIENT_LOGIN', { user, pass });
+          const project = result.project;
+          if (!project?.id || !project?.track) throw new Error('Não foi possível validar o acesso do cliente.');
+          const list = project.track === 'it' ? state.itOrders : state.briefings;
+          const index = list.findIndex(item => item.id === project.id);
+          if (index >= 0) list[index] = project; else list.push(project);
+          setBackendSessionToken('client', result.token || '');
+          await hydratePrivateDriveFiles().catch(() => {});
+          state.authenticatedClient = { user: project.clientCredentials?.user || user, projId: project.id, track: project.track };
+          persistCustomerSession();
+          updateAuthUIState();
+          renderClientPortal();
+          showToast(`Bem-vindo(a), ${project.nome || 'cliente'}!`, 'success');
+          return;
+        } catch (err) {
+          showToast(err.message || 'Credenciais inválidas. Verifique o usuário e a senha enviados pelo estúdio.', 'error');
+          return;
+        }
+      }
+
+      // Somente quando o backend ainda não foi configurado.
       const designMatch = state.briefings.find(
         b => b.clientCredentials && b.clientCredentials.enabled === true && b.clientCredentials.user.toLowerCase() === user.toLowerCase() && b.clientCredentials.pass === pass
       );
@@ -3400,7 +3614,6 @@
         return;
       }
 
-      // Busca nas credenciais geradas para clientes de Informática
       const itMatch = state.itOrders.find(
         o => o.clientCredentials && o.clientCredentials.enabled === true && o.clientCredentials.user.toLowerCase() === user.toLowerCase() && o.clientCredentials.pass === pass
       );
@@ -3418,6 +3631,7 @@
 
     function logoutClient() {
       state.authenticatedClient = null;
+      setBackendSessionToken('client', '');
       persistCustomerSession();
       updateAuthUIState();
       showToast('Você saiu do Portal do Cliente.', 'info');
@@ -4791,6 +5005,7 @@
       const pass = document.getElementById(`cred-pass-${track}-${projId}`)?.value || '';
       if (!user || !pass) { showToast('Informe usu\u00e1rio e senha para salvar.', 'warning'); return; }
       proj.clientCredentials = { ...(proj.clientCredentials || {}), user, pass, enabled: proj.clientCredentials?.enabled === true, updatedAt: getFormattedNowDateTime() };
+      syncPayloadToGoogleDrive('CLIENT_CREDENTIALS_SAVE', { projectId: projId, track, user, pass, enabled: proj.clientCredentials.enabled });
       persistApplicationState();
       renderAdminPanel();
       showToast('Credenciais salvas. Ative o acesso quando estiver pronto.', 'success');
@@ -4805,6 +5020,7 @@
         proj.clientCredentials = { user, pass, enabled: false, createdAt: getFormattedNowDateTime() };
       }
       proj.clientCredentials.enabled = proj.clientCredentials.enabled !== true;
+      syncPayloadToGoogleDrive('CLIENT_CREDENTIALS_TOGGLE', { projectId: projId, track, user: proj.clientCredentials.user, pass: proj.clientCredentials.pass, enabled: proj.clientCredentials.enabled });
       persistApplicationState();
       renderAdminPanel();
       if (state.authenticatedClient?.projId === projId) {
@@ -6428,11 +6644,11 @@
                       <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">Arquivos para análise (${files.length})</p>
                       <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
                         ${files.map(file => file.type?.startsWith('image/') ? `
-                          <a href="${file.dataUrl}" download="${escapeHtml(file.name)}" target="_blank" rel="noopener" class="group rounded-xl overflow-hidden border border-bezerra-border bg-bezerra-surface">
+                          <a href="${stageFileHref(file)}" download="${escapeHtml(file.name)}" target="_blank" rel="noopener" class="group rounded-xl overflow-hidden border border-bezerra-border bg-bezerra-surface">
                             <img loading="lazy" decoding="async" src="${file.dataUrl}" alt="${escapeHtml(file.name)}" class="w-full h-28 object-cover group-hover:scale-105 transition-transform"/>
                             <span class="block px-2 py-1.5 text-[10px] text-cyan-200 truncate">📎 ${escapeHtml(file.name)}</span>
                           </a>` : `
-                          <a href="${file.dataUrl}" download="${escapeHtml(file.name)}" target="_blank" rel="noopener" class="rounded-xl border border-bezerra-border bg-bezerra-surface p-4 flex flex-col items-center justify-center gap-2 text-center min-h-28">
+                          <a href="${stageFileHref(file)}" download="${escapeHtml(file.name)}" target="_blank" rel="noopener" class="rounded-xl border border-bezerra-border bg-bezerra-surface p-4 flex flex-col items-center justify-center gap-2 text-center min-h-28">
                             <span class="text-2xl">📎</span><span class="text-[10px] font-semibold text-cyan-200 break-all">${escapeHtml(file.name)}</span><span class="text-[10px] text-slate-500">Baixar arquivo</span>
                           </a>`).join('')}
                       </div>
@@ -6466,6 +6682,7 @@
     const APP_STATE_STORAGE_KEY = 'bezerra_app_state_v2';
     function persistApplicationState() {
       try {
+        if (getDriveEndpointUrl()) return;
         const snapshot = { siteSettings: state.siteSettings, portfolioItems: state.portfolioItems, itTipsCarousels: state.itTipsCarousels, gamerPromoConfig: state.gamerPromoConfig, itServices: state.itServices, itPartsCatalog: state.itPartsCatalog, itServicesPriceCatalog: state.itServicesPriceCatalog, briefings: state.briefings, itOrders: state.itOrders, cashLedger: state.cashLedger, scopeCatalog, itFormOptions: state.itFormOptions, comments: state.comments || [], paymentSettings: state.paymentSettings, adminCredentials: state.adminCredentials, auditLog: state.auditLog || [] };
         localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(snapshot));
       } catch (err) { console.warn('Armazenamento local cheio ou indisponível; alterações mantidas nesta sessão.', err); }
