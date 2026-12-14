@@ -118,12 +118,36 @@
     .stage-card { border-left: 3px solid #334155; }
     .stage-card.is-completed { border-left-color: #34D399; }
     .stage-card.is-active { border-left-color: #22D3EE; }
+
+    /* Ajustes exclusivos para telas mobile (< 640px) mantendo 100% do layout, logo e funções */
+    @media (max-width: 639px) {
+      #header-brand-logo-box svg {
+        max-width: 56vw;
+        height: auto;
+        max-height: 2.35rem;
+      }
+      #footer-brand-logo-box svg {
+        max-width: 82vw;
+        height: auto;
+      }
+      #admin-tab-btns {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        padding-bottom: 4px;
+      }
+      #admin-tab-btns .admin-tab-btn {
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+    }
+
   </style>
 </head>
 <body class="font-sans text-slate-100 antialiased selection:bg-blue-600 selection:text-white">
 
   <!-- Toast de Feedback Global -->
-  <div id="toast-container" class="fixed bottom-5 right-5 z-[100] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+  <div id="toast-container" class="fixed bottom-4 inset-x-3 sm:inset-x-auto sm:bottom-5 sm:right-5 z-[100] flex flex-col gap-2 sm:max-w-sm sm:w-full pointer-events-none"></div>
 
   <!-- ======================================================================= -->
   <!-- CABEÇALHO PRINCIPAL & NAVEGAÇÃO                                         -->
@@ -131,7 +155,7 @@
   <header class="sticky top-0 z-40 bg-bezerra-bg/90 backdrop-blur-xl border-b border-bezerra-border">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-18 py-3 flex items-center justify-between gap-3">
       <!-- Logomarca Oficial Bezerra Design (Monograma B + Foguete) -->
-      <button type="button" onclick="navigate('home')" class="flex items-center text-left group shrink-0 focus:outline-none" aria-label="Bezerra Design — Soluções em Design & Informática">
+      <button type="button" onclick="navigate('home')" class="flex items-center text-left group min-w-0 shrink focus:outline-none" aria-label="Bezerra Design — Soluções em Design & Informática">
         <div id="header-brand-logo-box" class="flex items-center">
           <svg class="h-10 sm:h-11 w-auto group-hover:opacity-95 transition-opacity" viewBox="0 0 640 140" fill="none" xmlns="http://www.w3.org/2000/svg">
             <defs>
@@ -179,7 +203,7 @@
           <button type="button" id="header-admin-btn" onclick="navigate('admin')" class="px-2.5 py-1.5 rounded-lg hover:bg-white/5 text-slate-300 text-[11px] font-semibold transition-all">🔒 Painel Admin</button>
           <button type="button" id="header-client-btn" onclick="navigate('cliente')" class="px-2.5 py-1.5 rounded-lg hover:bg-white/5 text-slate-300 text-[11px] font-semibold transition-all">🔒 Portal Cliente</button>
         </div>
-        <button type="button" onclick="navigate('briefing')" class="px-4 py-2 rounded-xl bg-bezerra-blue hover:bg-blue-500 text-white text-xs font-bold shadow-lg shadow-blue-600/25 transition-all">
+        <button type="button" onclick="navigate('briefing')" class="hidden sm:inline-flex items-center px-4 py-2 rounded-xl bg-bezerra-blue hover:bg-blue-500 text-white text-xs font-bold shadow-lg shadow-blue-600/25 transition-all">
           Solicitar Orçamento
         </button>
         <!-- Botão Menu Mobile -->
@@ -192,14 +216,18 @@
     </div>
 
     <!-- Drawer Mobile -->
-    <div id="mobile-menu" class="hidden xl:hidden border-t border-bezerra-border bg-bezerra-card/95 backdrop-blur-xl px-4 py-4 space-y-2">
+    <div id="mobile-menu" class="hidden xl:hidden border-t border-bezerra-border bg-bezerra-card/95 backdrop-blur-xl px-4 py-4 space-y-2.5 max-h-[calc(100vh-4.5rem)] overflow-y-auto">
       <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
         <button type="button" onclick="navigate('home'); toggleMobileMenu()" class="px-3 py-2.5 rounded-xl bg-bezerra-surface text-left text-xs font-bold text-white">Início</button>
         <button type="button" onclick="navigate('portfolio'); toggleMobileMenu()" class="px-3 py-2.5 rounded-xl bg-bezerra-surface text-left text-xs font-bold text-white">Portfólio</button>
         <button type="button" onclick="navigate('identidade'); toggleMobileMenu()" class="px-3 py-2.5 rounded-xl bg-bezerra-surface text-left text-xs font-bold text-white">Identidade Visual</button>
         <button type="button" onclick="navigate('informatica'); toggleMobileMenu()" class="px-3 py-2.5 rounded-xl bg-bezerra-surface text-left text-xs font-bold text-white">Informática &amp; TI</button>
         <button type="button" onclick="navigate('processo'); toggleMobileMenu()" class="px-3 py-2.5 rounded-xl bg-bezerra-surface text-left text-xs font-bold text-white">Processo Criativo</button>
-        <button type="button" onclick="navigate('contato'); toggleMobileMenu()" class="px-3 py-2.5 rounded-xl bg-bezerra-surface text-left text-xs font-bold text-white">Contato</button>
+        <button type="button" onclick="navigate('contato'); toggleMobileMenu()" class="px-3 py-2.5 rounded-xl bg-bezerra-surface text-left text-xs font-bold text-white">Sobre &amp; Contato</button>
+      </div>
+      <div class="grid grid-cols-2 gap-2 sm:hidden pt-1 border-t border-bezerra-border">
+        <button type="button" onclick="navigate('admin'); toggleMobileMenu()" class="px-3 py-2.5 rounded-xl bg-bezerra-surface border border-bezerra-border text-left text-xs font-semibold text-slate-200">🔒 Painel Admin</button>
+        <button type="button" onclick="navigate('cliente'); toggleMobileMenu()" class="px-3 py-2.5 rounded-xl bg-bezerra-surface border border-bezerra-border text-left text-xs font-semibold text-slate-200">🔒 Portal Cliente</button>
       </div>
       <button type="button" onclick="navigate('briefing'); toggleMobileMenu()" class="w-full py-3 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 text-white text-xs font-bold">
         Solicitar Orçamento Online →
@@ -219,7 +247,7 @@
       <!-- Hero Principal com Emblema Vertical Bezerra Design -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center pt-2">
         <div class="lg:col-span-7 space-y-6">
-          <h1 class="font-display text-4xl sm:text-5xl lg:text-[54px] font-extrabold text-white leading-[1.08] tracking-tight">
+          <h1 class="font-display text-3xl sm:text-5xl lg:text-[54px] font-extrabold text-white leading-[1.1] sm:leading-[1.08] tracking-tight">
             Vamos construir uma marca que <span class="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-blue-500 to-cyan-300">se destaque no mercado</span>
           </h1>
 
@@ -241,7 +269,7 @@
 
           <!-- Destaques Rápidos -->
           <p class="text-[11px] font-semibold tracking-[0.16em] text-cyan-300/90 uppercase">Design que resolve. Tecnologia que acompanha.</p>
-          <div class="grid grid-cols-3 gap-6 pt-5 border-t border-bezerra-border max-w-lg">
+          <div class="grid grid-cols-3 gap-3 sm:gap-6 pt-5 border-t border-bezerra-border max-w-lg">
             <div>
               <span class="font-display text-xl sm:text-2xl font-extrabold text-white block">8 etapas</span>
               <span class="text-[11px] text-slate-400">Do conceito à entrega</span>
@@ -2984,7 +3012,10 @@
 
     function toggleMobileMenu() {
       const menu = document.getElementById('mobile-menu');
-      if (menu) menu.classList.toggle('hidden');
+      if (!menu) return;
+      const isHidden = menu.classList.toggle('hidden');
+      const btn = document.querySelector('button[onclick="toggleMobileMenu()"]');
+      if (btn) btn.setAttribute('aria-expanded', String(!isHidden));
     }
 
     function togglePasswordVisibility(inputId) {
@@ -4242,7 +4273,7 @@
       const sanitized = String(htmlString)
         .replace(/\sid="[^"]*"/g, '')
         .replace(/\son(?:click|input|change|submit|keydown)="[^"]*"/g, '');
-      content.innerHTML = `<div id="pdf-preview-printable" style="width:190mm;max-width:190mm;min-height:277mm;margin:0 auto;padding:0;background:#fff;color:#0f172a;box-sizing:border-box;overflow:visible;font-family:Inter,Arial,sans-serif;">
+      content.innerHTML = `<div id="pdf-preview-printable" style="width:100%;max-width:190mm;min-height:277mm;margin:0 auto;padding:0;background:#fff;color:#0f172a;box-sizing:border-box;overflow:visible;font-family:Inter,Arial,sans-serif;">
         <style>#pdf-preview-printable,#pdf-preview-printable *{box-sizing:border-box!important} #pdf-preview-printable{width:190mm!important;max-width:190mm!important;min-width:0!important;overflow:visible!important} #pdf-preview-printable table{width:100%!important;max-width:100%!important;table-layout:fixed!important;border-collapse:collapse} #pdf-preview-printable td,#pdf-preview-printable th{overflow-wrap:anywhere;word-break:break-word} #pdf-preview-printable img,#pdf-preview-printable svg{max-width:100%!important;height:auto} #pdf-preview-printable p,#pdf-preview-printable div{overflow-wrap:anywhere} #pdf-preview-printable [style*="width:794px"],#pdf-preview-printable [style*="width: 794px"]{width:100%!important;max-width:100%!important}</style>
         ${sanitized}</div>`;
       modal.classList.remove('hidden');
